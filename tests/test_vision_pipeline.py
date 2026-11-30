@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from PIL import Image
+from PIL.PngImagePlugin import PngInfo
 
 import vision_pipeline as vision
 
@@ -89,6 +90,29 @@ class PrepareAndCropTests(unittest.TestCase):
             self.assertEqual(normalized.format, "PNG")
             self.assertEqual(normalized.size, source.size)
             self.assertEqual(normalized.convert("RGB").tobytes(), source.convert("RGB").tobytes())
+
+    def test_rgb_fast_path_preserves_pixels_and_removes_upload_metadata(self):
+        metadata = PngInfo()
+        metadata.add_text("Description", "private-test-description")
+        original = Image.new("RGB", (16, 12), (210, 50, 91))
+        raw = io.BytesIO()
+        original.save(raw, format="PNG", pnginfo=metadata)
+        asset = vision.prepare_asset(raw.getvalue(), "report.png")
+        with Image.open(io.BytesIO(asset["image_bytes"])) as result:
+            self.assertEqual(result.tobytes(), original.tobytes())
+            self.assertFalse(result.info)
+
+    def test_palette_upload_with_transparency_keeps_transparent_pixels(self):
+        original = Image.new("P", (2, 1))
+        original.putpalette([255, 0, 0, 0, 255, 0] + [0] * 762)
+        original.putpixel((1, 0), 1)
+        raw = io.BytesIO()
+        original.save(raw, format="PNG", transparency=1)
+        asset = vision.prepare_asset(raw.getvalue(), "report.png")
+        with Image.open(io.BytesIO(asset["image_bytes"])) as result:
+            self.assertEqual(result.mode, "RGBA")
+            self.assertEqual(result.getpixel((0, 0)), (255, 0, 0, 255))
+            self.assertEqual(result.getpixel((1, 0)), (0, 255, 0, 0))
 
     def test_rejects_empty_corrupt_overlarge_animated_and_bad_id(self):
         for raw in (b"", b"not-an-image"):

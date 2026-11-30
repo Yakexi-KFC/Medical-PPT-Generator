@@ -64,7 +64,7 @@ def _asset_id(value):
     return value
 
 
-def _validate_box(box):
+def validate_crop_box(box):
     if not isinstance(box, (list, tuple)) or len(box) != 4:
         raise VisionPipelineError("裁剪范围必须包含左、上、右、下四个坐标。")
     # In particular, floats in 0..1 are NOT silently interpreted as another unit.
@@ -99,13 +99,15 @@ def prepare_asset(image_bytes, filename, asset_id=None):
                     raise VisionPipelineError("单张图片不能超过 2000 万像素，请分成多张上传。")
                 if getattr(original, "n_frames", 1) != 1:
                     raise VisionPipelineError("动态图包含多个画面，请拆分为静态图片后上传。")
-                original.load()
-                oriented = ImageOps.exif_transpose(original)
-                mode = "RGBA" if "A" in oriented.getbands() or "transparency" in oriented.info else "RGB"
-                pixels = oriented.convert(mode)
+                # exif_transpose loads and verifies the complete image. In-place
+                # orientation avoids an additional full-resolution copy on phones'
+                # common upright RGB photos.
+                ImageOps.exif_transpose(original, in_place=True)
+                mode = "RGBA" if "A" in original.getbands() or "transparency" in original.info else "RGB"
+                pixels = original if original.mode == mode else original.convert(mode)
                 pixels.info.clear()
                 normalized = io.BytesIO()
-                pixels.save(normalized, format="PNG")
+                pixels.save(normalized, format="PNG", compress_level=4)
                 return {
                     "id": asset_id,
                     "name": filename,
@@ -204,7 +206,7 @@ def validate_analysis(payload, asset_id, *, preserve_region_ids=False):
         normalized_regions.append({
             "id": region_id,
             "label": _text(region.get("label"), "区域名称", 200, allow_empty=False),
-            "box": _validate_box(region.get("box")),
+            "box": validate_crop_box(region.get("box")),
         })
     return {
         "asset_id": asset_id,
@@ -306,21 +308,20 @@ def crop_region(asset, region):
     """
     image_bytes = asset.get("image_bytes") if isinstance(asset, dict) else asset
     box = region.get("box") if isinstance(region, dict) else region
-    left, top, right, bottom = _validate_box(box)
+    left, top, right, bottom = validate_crop_box(box)
     try:
         with Image.open(io.BytesIO(image_bytes)) as original:
             if original.width * original.height > MAX_IMAGE_PIXELS:
                 raise VisionPipelineError("单张图片不能超过 2000 万像素，请分成多张上传。")
-            original.load()
-            oriented = ImageOps.exif_transpose(original)
-            width, height = oriented.size
+            ImageOps.exif_transpose(original, in_place=True)
+            width, height = original.size
             bounds = (
                 math.floor(left * width / 1000),
                 math.floor(top * height / 1000),
                 math.ceil(right * width / 1000),
                 math.ceil(bottom * height / 1000),
             )
-            cropped = oriented.crop(bounds)
+            cropped = original.crop(bounds)
             cropped.info.clear()
             result = io.BytesIO()
             cropped.save(result, format="PNG")
