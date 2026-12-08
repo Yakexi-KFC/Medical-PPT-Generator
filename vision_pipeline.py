@@ -17,7 +17,10 @@ import warnings
 from collections.abc import Mapping
 
 from PIL import Image, ImageOps, UnidentifiedImageError
+from pillow_heif import register_heif_opener
 
+
+register_heif_opener(thumbnails=False, depth_images=False, aux_images=False)
 
 MAX_UPLOAD_BYTES = 40 * 1024 * 1024
 MAX_IMAGE_PIXELS = 20_000_000
@@ -93,16 +96,23 @@ def prepare_asset(image_bytes, filename, asset_id=None):
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(image_bytes)) as original:
-                if original.format not in {"JPEG", "PNG", "WEBP", "GIF"}:
-                    raise VisionPipelineError("请上传 JPEG、PNG、WebP 或静态 GIF 图片。")
+                if original.format not in {"JPEG", "MPO", "HEIF", "AVIF", "PNG", "WEBP", "GIF"}:
+                    raise VisionPipelineError(
+                        f"检测到 {original.format} 格式，请将图片导出为 JPEG 或 PNG 后上传。"
+                    )
                 if original.width * original.height > MAX_IMAGE_PIXELS:
                     raise VisionPipelineError("单张图片不能超过 2000 万像素，请分成多张上传。")
-                if getattr(original, "n_frames", 1) != 1:
-                    raise VisionPipelineError("动态图包含多个画面，请拆分为静态图片后上传。")
+                # Some phone JPEGs have an MPF index and auxiliary images. Pillow
+                # opens their displayable main JPEG at frame 0. Decode it alone.
+                if original.format != "MPO" and getattr(original, "n_frames", 1) > 1:
+                    raise VisionPipelineError("文件包含多个画面，请分别导出为静态图片后上传。")
                 # exif_transpose loads and verifies the complete image. In-place
                 # orientation avoids an additional full-resolution copy on phones'
                 # common upright RGB photos.
                 ImageOps.exif_transpose(original, in_place=True)
+                # libheif can correct the advertised dimensions during decode.
+                if original.format == "HEIF" and original.width * original.height > MAX_IMAGE_PIXELS:
+                    raise VisionPipelineError("单张图片不能超过 2000 万像素，请分成多张上传。")
                 mode = "RGBA" if "A" in original.getbands() or "transparency" in original.info else "RGB"
                 pixels = original if original.mode == mode else original.convert(mode)
                 pixels.info.clear()
@@ -119,7 +129,7 @@ def prepare_asset(image_bytes, filename, asset_id=None):
         raise
     except (Image.DecompressionBombError, Image.DecompressionBombWarning):
         raise VisionPipelineError("图片像素过大，请分成多张上传。") from None
-    except (UnidentifiedImageError, OSError, ValueError, SyntaxError):
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, EOFError, RuntimeError):
         raise VisionPipelineError("图片无法读取，文件可能损坏，请重新导出图片后上传。") from None
 
 

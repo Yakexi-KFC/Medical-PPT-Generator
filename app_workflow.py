@@ -410,8 +410,11 @@ def render_workflow():
         text_model = st.selectbox("病例整理模型", ["deepseek-v4-pro", "deepseek-flash"])
         refine = st.checkbox("精读完整报告", value=True, help="再次读取完整报告的小字与表格，避免配图裁剪遗漏检查内容。每张报告会增加一次调用。")
     st.subheader("1. 上传检查图片与病史")
-    st.caption("支持 JPG、PNG、WebP。每张最多 40 MB、2000 万像素。每批最多 30 张，合计 240 MB、1.2 亿像素。")
-    files = st.file_uploader("添加检查图片（可多选）", type=["png", "jpg", "jpeg", "webp"], accept_multiple_files=True, key="case_uploads") or []
+    st.caption("支持 JPEG（含 MPO）、HEIC/HEIF、PNG、WebP、AVIF 和静态 GIF。每张最多 40 MB、2000 万像素。每批最多 30 张，合计 240 MB、1.2 亿像素。")
+    files = st.file_uploader(
+        "添加检查图片（可多选）", type=["jpg", "jpeg", "mpo", "heic", "heif", "png", "webp", "avif", "gif"],
+        accept_multiple_files=True, key="case_uploads", help="多图 JPEG（MPO）读取主照片。若同一文件含多份检查，请将每份检查分别导出后上传。",
+    ) or []
     sync_uploads(files)
     for error in st.session_state.upload_errors:
         st.error(error)
